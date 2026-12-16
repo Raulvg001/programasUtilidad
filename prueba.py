@@ -1,291 +1,149 @@
 """
-Prueba detallada de utils/datos.py
+Prueba de utils/graficos.py
 
 Ejecútalo desde la raíz del repo:
-    python prueba_datos.py
+    python prueba_graficos.py
 
-Cada bloque:
-  1. Muestra en comentarios la firma de la función y qué hace.
-  2. La ejecuta con datos de ejemplo e imprime el resultado.
-  3. Comprueba con assert que el resultado es el esperado.
-     Si un assert falla, el script se para y te dice en qué línea.
-
-Al final borra la carpeta temporal que crea para las pruebas de ficheros.
+Genera cada gráfico SIN abrir ventanas (mostrar=False) y lo guarda como PNG en
+la carpeta tmp_prueba_graficos/. Al final abre esa carpeta y mira las imágenes.
+Si quieres verlos en pantalla uno a uno, cambia MOSTRAR a True.
 """
 
-import shutil
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utils.datos import (
-    cargar, guardar,
-    info_rapida, resumen, nulos, columnas_numericas, columnas_categoricas, frecuencias,
-    limpiar_columnas, eliminar_duplicados, numero_es, rellenar_nulos, eliminar_columnas_nulas,
-    outliers_iqr, outliers_zscore, resumen_outliers,
-    optimizar_memoria,
+from utils.graficos import (
+    estilo, guardar_figura,
+    histograma, boxplot, barras,
+    dispersion, lineas, heatmap_correlacion, mapa_nulos,
+    histogramas, boxplots,
 )
 
-TMP = Path("tmp_prueba_datos")   # carpeta temporal para los ficheros de prueba
+MOSTRAR = False
+TMP = Path("tmp_prueba_graficos")
 
 
-def titulo(texto: str) -> None:
-    """Separador visual para leer mejor la salida."""
-    print("\n" + "=" * 70)
-    print(texto)
-    print("=" * 70)
+def comprobar(nombre: str, resultado) -> None:
+    """Verifica que la función devolvió (fig, ax) y que el PNG existe y no está vacío."""
+    fig, ax = resultado
+    ruta = TMP / f"{nombre}.png"
+    assert isinstance(fig, plt.Figure), f"{nombre}: no devolvió una Figure"
+    assert ax is not None, f"{nombre}: no devolvió ax"
+    assert ruta.exists() and ruta.stat().st_size > 1000, f"{nombre}: PNG no generado"
+    print(f"OK  {nombre:25} -> {ruta}")
+    plt.close(fig)   # libera memoria
 
 
-# DataFrame de ejemplo con los problemas típicos:
-#   - nombres de columna feos (espacios, mayúsculas, tildes, CamelCase)
-#   - filas duplicadas
-#   - nulos en texto y en números
-#   - importes como texto en formato español
-#   - un outlier claro en la edad (200)
-#   - una columna casi vacía
-df_original = pd.DataFrame({
-    "Nombre Cliente": ["Ana", "Luis", "Ana", None, "Eva", "Ana", "Luis", "Marta"],
-    "Edad":           [30,    np.nan, 30,   45,   41,    33,    200,    28],
-    "Importe Total":  ["1.234,56", "10,5", "1.234,56", "3", "7,25 €", "99.999,00", "15", "abc"],
-    "CiudadOrigen":   ["Madrid", "Sevilla", "Madrid", "Madrid", "Bilbao", "Madrid", "Sevilla", "Madrid"],
-    "Comentario":     [None, None, None, None, None, "ok", None, None],
+# Datos de ejemplo: 300 "clientes" con edad, ingresos (relacionados con la edad),
+# gasto, ciudad, segmento y algunos nulos y outliers metidos a propósito.
+rng = np.random.default_rng(42)
+n = 300
+df = pd.DataFrame({
+    "edad": rng.integers(18, 70, n),
+    "ciudad": rng.choice(["Madrid", "Barcelona", "Sevilla", "Valencia", "Bilbao"], n, p=[.4, .25, .15, .12, .08]),
+    "segmento": rng.choice(["A", "B", "C"], n),
 })
-print("DataFrame original:")
-print(df_original)
+df["ingresos"] = 15_000 + df["edad"] * 600 + rng.normal(0, 5_000, n)
+df["gasto"] = df["ingresos"] * 0.3 + rng.normal(0, 2_000, n)
+df.loc[rng.choice(n, 5, replace=False), "gasto"] = 80_000             # outliers
+df.loc[rng.choice(n, 30, replace=False), "ingresos"] = np.nan          # nulos
 
-
-# ===========================================================================
-# 1. LIMPIEZA DE NOMBRES DE COLUMNA
-# ===========================================================================
-
-# limpiar_columnas(df) -> DataFrame
-#   Pasa todos los nombres de columna a snake_case, sin tildes ni símbolos.
-#   'Nombre Cliente' -> 'nombre_cliente' | 'CiudadOrigen' -> 'ciudad_origen'
-#   Devuelve una COPIA (no modifica el df original).
-titulo("1. limpiar_columnas")
-df = limpiar_columnas(df_original)
-print(list(df.columns))
-assert list(df.columns) == ["nombre_cliente", "edad", "importe_total", "ciudad_origen", "comentario"]
-assert "Nombre Cliente" in df_original.columns          # el original no se ha tocado
-
-
-# ===========================================================================
-# 2. EXPLORACIÓN
-# ===========================================================================
-
-# info_rapida(df) -> None (solo imprime)
-#   Muestra en 3 líneas: filas, columnas, memoria, nº de filas duplicadas
-#   y nº/% de celdas nulas. Es lo primero que conviene mirar en un dataset nuevo.
-titulo("2.1 info_rapida")
-info_rapida(df)
-
-# resumen(df) -> DataFrame
-#   Una fila por columna con: tipo, nulos, %nulos, nº de valores únicos y un ejemplo
-#   no nulo. Viene a ser un df.info() más completo y en formato tabla.
-titulo("2.2 resumen")
-r = resumen(df)
-print(r)
-assert r.loc["comentario", "nulos"] == 7
-assert r.loc["ciudad_origen", "unicos"] == 3
-assert r.loc["nombre_cliente", "ejemplo"] == "Ana"
-
-# nulos(df, solo_con_nulos=True) -> DataFrame
-#   Recuento y % de nulos por columna, ordenado de más a menos.
-#   Con solo_con_nulos=True oculta las columnas sin nulos.
-titulo("2.3 nulos")
-n = nulos(df)
-print(n)
-assert n.index[0] == "comentario"                        # la que más nulos tiene, la primera
-assert "ciudad_origen" not in n.index                    # no tiene nulos -> no sale
-assert len(nulos(df, solo_con_nulos=False)) == df.shape[1]  # con False salen todas
-
-# columnas_numericas(df) -> list[str]
-# columnas_categoricas(df) -> list[str]
-#   Devuelven los nombres de las columnas numéricas / de texto-categoría-bool.
-#   Sirven para aplicar algo solo a un tipo de columna.
-titulo("2.4 columnas_numericas / columnas_categoricas")
-print("Numéricas:  ", columnas_numericas(df))
-print("Categóricas:", columnas_categoricas(df))
-assert columnas_numericas(df) == ["edad"]                # importe todavía es texto
-assert "ciudad_origen" in columnas_categoricas(df)
-
-# frecuencias(serie, top=10) -> DataFrame
-#   value_counts con columna de porcentaje. Incluye los nulos (NaN) como un valor más.
-titulo("2.5 frecuencias")
-f = frecuencias(df["ciudad_origen"])
-print(f)
-assert f.loc["Madrid", "n"] == 5
-assert f.loc["Madrid", "%"] == 62.5
-assert len(frecuencias(df["ciudad_origen"], top=2)) == 2
-
-
-# ===========================================================================
-# 3. LIMPIEZA DE DATOS
-# ===========================================================================
-
-# eliminar_duplicados(df, subset=None, verbose=True) -> DataFrame
-#   Quita las filas repetidas y reinicia el índice (0, 1, 2...).
-#   subset=[...] -> solo mira esas columnas para decidir si una fila está repetida.
-titulo("3.1 eliminar_duplicados")
-df = eliminar_duplicados(df)                             # fila 0 y 2 son idénticas
-assert len(df) == 7
-assert list(df.index) == list(range(7))                  # índice reiniciado
-
-por_nombre = eliminar_duplicados(df, subset=["nombre_cliente"])
-print(por_nombre[["nombre_cliente"]])
-assert len(por_nombre) == 5                              # Ana, Luis, None, Eva, Marta
-
-# numero_es(serie) -> Series (float)
-#   Convierte textos en formato español a número:
-#   '1.234,56' -> 1234.56 | '7,25 €' -> 7.25 | '99.999,00' -> 99999.0
-#   Lo que no se puede convertir ('abc') se queda en NaN.
-#   OJO: '1.5' lo interpreta como 15 (el punto es de miles en formato español).
-titulo("3.2 numero_es")
-df["importe_total"] = numero_es(df["importe_total"])
-print(df["importe_total"])
-assert df["importe_total"].iloc[:6].tolist() == [1234.56, 10.5, 3.0, 7.25, 99999.0, 15.0]
-assert pd.isna(df["importe_total"].iloc[6])             # 'abc' -> NaN
-assert "importe_total" in columnas_numericas(df)         # ahora sí es numérica
-
-# eliminar_columnas_nulas(df, umbral=0.5, verbose=True) -> DataFrame
-#   Quita las columnas con más de 'umbral' (de 0 a 1) de nulos.
-#   umbral=0.5 -> fuera las que tengan más del 50% vacío.
-titulo("3.3 eliminar_columnas_nulas")
-df = eliminar_columnas_nulas(df, umbral=0.5)
-assert "comentario" not in df.columns                    # 6/7 nulos -> eliminada
-assert "edad" in df.columns                              # 1/7 nulos -> se queda
-
-# rellenar_nulos(df, num="median", cat="moda") -> DataFrame
-#   Rellena los nulos:
-#     numéricas:   "median" (mediana), "mean" (media) o un valor fijo (ej. 0)
-#     categóricas: "moda" (el valor más frecuente) o un texto fijo (ej. "desconocido")
-#   Devuelve una copia, el df de entrada no cambia.
-titulo("3.4 rellenar_nulos")
-print("Antes:\n", df)
-
-con_mediana = rellenar_nulos(df)
-print("\nCon mediana + moda:\n", con_mediana)
-assert con_mediana.isna().sum().sum() == 0
-assert con_mediana.loc[1, "edad"] == df["edad"].median()          # Luis tenía edad NaN
-assert con_mediana.loc[2, "nombre_cliente"] == "Ana"              # moda de nombre
-
-con_media = rellenar_nulos(df, num="mean")
-assert con_media.loc[1, "edad"] == df["edad"].mean()
-
-con_fijos = rellenar_nulos(df, num=0, cat="desconocido")
-assert con_fijos.loc[1, "edad"] == 0
-assert con_fijos.loc[2, "nombre_cliente"] == "desconocido"
-
-assert df.isna().sum().sum() > 0                          # el df original sigue con nulos
-df = con_mediana
-
-
-# ===========================================================================
-# 4. OUTLIERS
-# ===========================================================================
-
-# outliers_iqr(serie, k=1.5) -> Series[bool]
-#   True en los valores fuera de [Q1 - k*IQR, Q3 + k*IQR] (lo que marca un boxplot).
-#   k=1.5 es lo estándar; k=3 solo marca los extremos de verdad.
-#   Se usa como filtro: df[outliers_iqr(df["col"])] o df[~outliers_iqr(df["col"])]
-titulo("4.1 outliers_iqr")
-mask = outliers_iqr(df["edad"])
-print(df[mask])
-assert mask.sum() == 1
-assert df.loc[mask, "edad"].iloc[0] == 200
-print("Sin outliers:", len(df[~mask]), "filas")
-
-# outliers_zscore(serie, umbral=3.0) -> Series[bool]
-#   True si el valor está a más de 'umbral' desviaciones típicas de la media.
-#   Funciona mejor con distribuciones normales y muchos datos; con pocos datos
-#   el propio outlier infla la desviación y cuesta detectarlo (por eso aquí umbral=2).
-titulo("4.2 outliers_zscore")
-mask_z = outliers_zscore(df["edad"], umbral=2)
-print(df[mask_z])
-assert mask_z.sum() == 1
-assert outliers_zscore(df["edad"]).sum() == 0              # con 3 no lo detecta (pocos datos)
-
-# resumen_outliers(df, k=1.5) -> DataFrame
-#   Para cada columna numérica: cuántos outliers (por IQR) tiene y qué %.
-titulo("4.3 resumen_outliers")
-ro = resumen_outliers(df)
-print(ro)
-assert ro.loc["edad", "outliers"] == 1
-assert ro.loc["importe_total", "outliers"] == 1           # el 99999
-
-
-# ===========================================================================
-# 5. MEMORIA
-# ===========================================================================
-
-# optimizar_memoria(df, umbral_categoria=0.5, verbose=True) -> DataFrame
-#   - Reduce los numéricos al tipo más pequeño que les cabe (int64 -> int8, float64 -> float32)
-#   - Pasa a 'category' las columnas de texto con pocos valores distintos
-#     (únicos / filas < umbral_categoria). Ahorra mucha RAM en datasets grandes.
-titulo("5. optimizar_memoria")
-grande = pd.DataFrame({
-    "id": np.arange(100_000),                                   # int64
-    "valor": np.random.rand(100_000),                           # float64
-    "ciudad": np.random.choice(["Madrid", "Sevilla", "Bilbao"], 100_000),
+# Serie temporal para el gráfico de líneas
+fechas = pd.date_range("2026-01-01", periods=12, freq="MS")
+ventas = pd.DataFrame({
+    "mes": fechas,
+    "online": np.linspace(100, 220, 12) + rng.normal(0, 10, 12),
+    "tienda": np.linspace(180, 150, 12) + rng.normal(0, 10, 12),
 })
-print("Tipos antes:  ", dict(grande.dtypes.astype(str)))
-opt = optimizar_memoria(grande)
-print("Tipos después:", dict(opt.dtypes.astype(str)))
-assert opt["id"].dtype == "int32"                    # 0..99999 no cabe en int16, sí en int32
-assert opt["valor"].dtype == "float32"
-assert str(opt["ciudad"].dtype) == "category"
-assert opt.memory_usage(deep=True).sum() < grande.memory_usage(deep=True).sum()
 
 
-# ===========================================================================
-# 6. CARGA Y GUARDADO
-# ===========================================================================
-
-# guardar(df, ruta, **kwargs) -> Path
-#   Guarda según la extensión (.csv .xlsx .parquet .json .pkl).
-#   Crea las carpetas que falten. En csv/xlsx no guarda el índice.
-#   El CSV va en utf-8-sig para que Excel lea bien las tildes.
-#   Cualquier argumento extra se pasa a la función de pandas (ej. sep=";").
-#
-# cargar(ruta, **kwargs) -> DataFrame
-#   Lee según la extensión. En CSV:
-#     - detecta solo el separador (',', ';', tab...)
-#     - prueba utf-8 y, si falla, latin-1 (típico de ficheros exportados de Excel en Windows)
-titulo("6. guardar / cargar")
-
-for ext in [".csv", ".xlsx", ".parquet", ".json", ".pkl"]:
-    ruta = guardar(df, TMP / "sub" / f"datos{ext}")       # 'sub' no existe -> la crea
-    leido = cargar(ruta)
-    print(f"{ext:9} -> {ruta}  ({len(leido)} filas, columnas: {list(leido.columns)})")
-    assert ruta.exists()
-    assert leido.shape == df.shape, f"{ext}: shape distinto"
-    assert list(leido.columns) == list(df.columns), f"{ext}: columnas distintas"
-
-# CSV con ';' -> el separador se detecta solo
-guardar(df, TMP / "punto_y_coma.csv", sep=";")
-assert cargar(TMP / "punto_y_coma.csv").shape == df.shape
-print("CSV con ';' detectado OK")
-
-# CSV en latin-1 con tildes -> el primer intento (utf-8) falla y lo lee con latin-1
-(TMP / "latin1.csv").write_text("ciudad,valor\nMálaga,1\nCórdoba,2\n", encoding="latin-1")
-lat = cargar(TMP / "latin1.csv")
-assert lat["ciudad"].tolist() == ["Málaga", "Córdoba"]
-print("CSV latin-1 leído OK:", lat["ciudad"].tolist())
-
-# Si le indicas tú el separador y la codificación, los usa sin adivinar
-assert cargar(TMP / "latin1.csv", sep=",", encoding="latin-1").shape == (2, 2)
-
-# Extensión no soportada -> ValueError
-try:
-    cargar(TMP / "fichero.xyz")
-    raise AssertionError("debería haber lanzado ValueError")
-except ValueError as e:
-    print("Extensión no soportada detectada OK:", e)
+# estilo(tema="whitegrid", contexto="notebook", escala=1.0)
+#   Fija el estilo de seaborn para todos los gráficos siguientes.
+#   contexto: "paper" < "notebook" < "talk" < "poster" (tamaño de letras y líneas)
+estilo()
 
 
-# ===========================================================================
-# LIMPIEZA FINAL
-# ===========================================================================
-shutil.rmtree(TMP)
-titulo("TODAS LAS PRUEBAS DE datos.py PASARON ✔")
+# histograma(serie, bins=30, kde=True, media=True, ...)
+#   Distribución de una variable numérica. kde=True dibuja la curva de densidad;
+#   media=True añade línea roja (media) y verde (mediana). Si están muy
+#   separadas, la distribución está sesgada.
+comprobar("histograma", histograma(df["edad"], ruta=TMP / "histograma.png", mostrar=MOSTRAR))
+
+
+# boxplot(df, y, x=None, ...)
+#   Caja con mediana, cuartiles y outliers (los puntos sueltos).
+#   Con x=categoría dibuja una caja por grupo para compararlos.
+comprobar("boxplot", boxplot(df, y="gasto", ruta=TMP / "boxplot.png", mostrar=MOSTRAR))
+comprobar("boxplot_por_grupo", boxplot(df, y="gasto", x="segmento", ruta=TMP / "boxplot_por_grupo.png", mostrar=MOSTRAR))
+
+
+# barras(serie, top=15, horizontal=False, porcentaje=False, ...)
+#   Hace el value_counts y pinta las barras con el número encima.
+#   porcentaje=True muestra % en vez de conteos. horizontal=True para etiquetas largas.
+comprobar("barras", barras(df["ciudad"], ruta=TMP / "barras.png", mostrar=MOSTRAR))
+comprobar("barras_h_pct", barras(df["ciudad"], horizontal=True, porcentaje=True,
+                                 ruta=TMP / "barras_h_pct.png", mostrar=MOSTRAR))
+
+
+# dispersion(df, x, y, hue=None, tendencia=False, ...)
+#   Scatter para ver la relación entre dos numéricas. hue colorea por categoría.
+#   tendencia=True añade la recta de regresión con su intervalo de confianza.
+comprobar("dispersion", dispersion(df, x="edad", y="ingresos", hue="segmento", tendencia=True,
+                                   ruta=TMP / "dispersion.png", mostrar=MOSTRAR))
+
+
+# lineas(df, x, y, marcadores=False, ...)
+#   Evolución de una o varias columnas (y puede ser 'col' o ['col1', 'col2']).
+comprobar("lineas", lineas(ventas, x="mes", y=["online", "tienda"], marcadores=True,
+                           titulo="Ventas mensuales", ylabel="Unidades",
+                           ruta=TMP / "lineas.png", mostrar=MOSTRAR))
+
+
+# heatmap_correlacion(df, metodo="pearson", triangular=True, ...)
+#   Correlaciones entre todas las numéricas (de -1 a 1). Rojo = positiva, azul = negativa.
+#   'spearman' es mejor si hay outliers o relaciones no lineales.
+comprobar("heatmap_correlacion", heatmap_correlacion(df, ruta=TMP / "heatmap_correlacion.png", mostrar=MOSTRAR))
+
+
+# mapa_nulos(df, ...)
+#   Cada fila del df es una línea horizontal; en claro, las celdas vacías.
+#   Sirve para ver si los nulos están dispersos o concentrados en un bloque.
+comprobar("mapa_nulos", mapa_nulos(df, ruta=TMP / "mapa_nulos.png", mostrar=MOSTRAR))
+
+
+# histogramas(df, columnas=3, ...)  /  boxplots(df, columnas=3, ...)
+#   Una rejilla con un gráfico por cada columna numérica. Devuelven (fig, axes),
+#   donde axes es un array con un eje por gráfico.
+fig, axes = histogramas(df, ruta=TMP / "histogramas.png", mostrar=MOSTRAR)
+assert sum(ax.get_visible() for ax in axes) == 3          # edad, ingresos, gasto
+comprobar("histogramas", (fig, axes))
+
+fig, axes = boxplots(df, ruta=TMP / "boxplots.png", mostrar=MOSTRAR)
+comprobar("boxplots", (fig, axes))
+
+
+# Uso con ax=...: combinar varias funciones en una misma figura con subplots.
+#   Pasas el eje donde quieres cada gráfico y mostrar=False; al final guardas tú.
+# guardar_figura(fig, ruta, dpi=150)
+#   Guarda cualquier figura (png/pdf/svg según extensión) creando las carpetas.
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
+histograma(df["gasto"], ax=ax1, mostrar=False)
+barras(df["segmento"], ax=ax2, mostrar=False)
+fig.suptitle("Dos gráficos en una figura", fontweight="bold")
+guardar_figura(fig, TMP / "combinado.png")
+comprobar("combinado", (fig, ax1))
+
+# Retocar después: como devuelven (fig, ax), puedes seguir modificando el gráfico
+fig, ax = histograma(df["edad"], mostrar=False)
+ax.set_xlim(0, 80)
+ax.annotate("Aquí empieza", xy=(18, 0), xytext=(5, 5), arrowprops=dict(arrowstyle="->"))
+guardar_figura(fig, TMP / "retocado.pdf")                  # también en PDF
+assert (TMP / "retocado.pdf").exists()
+print(f"OK  {'retocado (pdf)':25} -> {TMP / 'retocado.pdf'}")
+plt.close(fig)
+
+
+print(f"\nTODAS LAS PRUEBAS DE graficos.py PASARON ✔  -> revisa las imágenes en {TMP.resolve()}")

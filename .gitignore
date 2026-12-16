@@ -22,3 +22,6 @@ Thumbs.db
 *.log
 .env
 data/
+
+tmp_prueba_datos/
+tmp_prueba_graficos/
