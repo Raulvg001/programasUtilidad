@@ -5,3 +5,5 @@ seaborn
 tzdata
 openpyxl
 pyarrow
+scikit-learn>=1.4
+scipy

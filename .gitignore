@@ -25,3 +25,11 @@ data/
 
 tmp_prueba_datos/
 tmp_prueba_graficos/
+
+tmp/
+prueba.py
+tmp_prueba_modelos/
+*.joblib
+plantillas/output/
+plantillas/logs/
+plantillas/prueba.txt
